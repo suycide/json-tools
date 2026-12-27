@@ -1,0 +1,11 @@
+{
+  "name": "json-tools",
+  "version": 1,
+  "enabled": true,
+  "tags": ["json", "cli", "offline"],
+  "owner": null,
+  "settings": {
+    "indent": 2,
+    "note": "line 2 shows a nested object"
+  }
+}

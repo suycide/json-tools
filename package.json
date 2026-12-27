@@ -1,0 +1,16 @@
+{
+  "name": "json-tools",
+  "version": "1.0.0",
+  "description": "Offline CLI utility to validate, format, and minify JSON files with line and column error reporting",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=24"
+  },
+  "bin": {
+    "json-tools": "./src/cli.ts"
+  },
+  "scripts": {
+    "start": "node src/cli.ts"
+  }
+}
