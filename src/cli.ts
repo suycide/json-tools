@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { readFileSync, writeFileSync } from "node:fs";
-import { formatJson, minifyJson, validateJson } from "./core.ts";
+import { formatJson, formatSyntaxError, minifyJson, validateJson, type JsonSyntaxError } from "./core.ts";
 
 const VERSION = "1.0.0";
 
@@ -17,12 +17,15 @@ Commands (default: validate):
   minify              Remove unnecessary whitespace
 
 Options:
-  --indent <n>        Indentation width for format, 0-8 (default: 2)
-  --output <file>     Write result to a file instead of stdout (format and minify only)
-  --stdin             Read JSON from standard input
+  -i, --indent <n>    Indentation width for format, 0-8 (default: 2)
+  -o, --output <file> Write result to a file instead of stdout (format and minify only)
+  -s, --sort-keys     Sort object keys alphabetically (format and minify only)
+  -q, --quiet         Suppress the success message of validate
+      --stdin         Read JSON from standard input
   -                   Shorthand for --stdin
-  --help              Show this help message
-  --version           Show the version number
+  -h, --help          Show this help message
+  -V, --version       Show the version number
+  --                  Stop parsing options; treat remaining arguments as positional
 
 Input:
   If no command is given, 'validate' is assumed.
@@ -36,14 +39,27 @@ Exit codes:
 
 Examples:
   node src/cli.ts validate examples/sample.json
-  node src/cli.ts validate examples/invalid.json
+  node src/cli.ts validate -q examples/invalid.json
   node src/cli.ts format --indent 4 examples/sample.json
-  node src/cli.ts minify --output compact.json examples/sample.json
+  node src/cli.ts minify --sort-keys --output compact.json examples/sample.json
   echo '{"a":1,"b":[true,null]}' | node src/cli.ts format -
   npm start -- --version
 `;
 
 type Command = "validate" | "format" | "minify";
+
+interface ParsedArgs {
+  values: {
+    indent?: string;
+    output?: string;
+    "sort-keys"?: boolean;
+    quiet?: boolean;
+    stdin?: boolean;
+    help?: boolean;
+    version?: boolean;
+  };
+  positionals: string[];
+}
 
 interface Settings {
   command: Command;
@@ -51,6 +67,8 @@ interface Settings {
   fromStdin: boolean;
   indent: number;
   output: string | undefined;
+  sortKeys: boolean;
+  quiet: boolean;
 }
 
 function usageError(message: string): never {
@@ -58,24 +76,52 @@ function usageError(message: string): never {
   process.exit(2);
 }
 
+function suggestCommand(name: string): string {
+  const commands: Command[] = ["validate", "format", "minify"];
+  let best: Command | undefined;
+  let bestDistance = 3;
+  for (const candidate of commands) {
+    let distance = Math.abs(candidate.length - name.length);
+    const max = Math.min(candidate.length, name.length);
+    for (let i = 0; i < max; i += 1) {
+      if (candidate[i] !== name[i]) distance += 1;
+    }
+    if (distance < bestDistance && distance <= 2) {
+      bestDistance = distance;
+      best = candidate;
+    }
+  }
+  return best === undefined ? "" : ` Did you mean '${best}'?`;
+}
+
 function parseCli(argv: string[]): Settings {
-  let raw: ReturnType<typeof parseArgs>;
+  const separator = argv.indexOf("--");
+  const optionArgs = separator === -1 ? argv : argv.slice(0, separator);
+  const trailingArgs = separator === -1 ? [] : argv.slice(separator + 1);
+
+  let raw: ParsedArgs;
   try {
     raw = parseArgs({
-      args: argv,
+      args: optionArgs,
       options: {
-        indent: { type: "string" },
-        output: { type: "string" },
+        indent: { type: "string", short: "i" },
+        output: { type: "string", short: "o" },
+        "sort-keys": { type: "boolean", short: "s" },
+        quiet: { type: "boolean", short: "q" },
         stdin: { type: "boolean" },
-        help: { type: "boolean" },
-        version: { type: "boolean" },
+        help: { type: "boolean", short: "h" },
+        version: { type: "boolean", short: "V" },
       },
       allowPositionals: true,
     });
   } catch (err) {
     usageError(err instanceof Error ? err.message : "invalid arguments");
   }
+  raw.positionals.push(...trailingArgs);
+  return finalizeCli(raw, separator !== -1);
+}
 
+function finalizeCli(raw: ParsedArgs, hasSeparator: boolean): Settings {
   if (raw.values.help) {
     process.stdout.write(HELP);
     process.exit(0);
@@ -99,15 +145,21 @@ function parseCli(argv: string[]): Settings {
   let file: string | undefined;
 
   const first = positionals[0];
-  if (first === "validate" || first === "format" || first === "minify") {
+  if (!hasSeparator && (first === "validate" || first === "format" || first === "minify")) {
     command = first;
     file = positionals[1];
     if (positionals.length > 2) {
       usageError("too many positional arguments");
     }
+  } else if (!hasSeparator && first !== undefined && first.startsWith("-") && first !== "-") {
+    usageError(`unknown option '${first}'; use -- to pass a file path starting with '-'`);
   } else {
     file = first;
     if (positionals.length > 1) {
+      const maybeCommand = /^[a-z]+$/.test(first ?? "") ? first! : positionals[positionals.length - 1];
+      if (/^[a-z]+$/.test(maybeCommand)) {
+        usageError(`unknown command '${maybeCommand}'.${suggestCommand(maybeCommand)}`);
+      }
       usageError("too many positional arguments");
     }
   }
@@ -126,8 +178,16 @@ function parseCli(argv: string[]): Settings {
   if (raw.values.output !== undefined && command === "validate") {
     usageError("--output is only valid with 'format' or 'minify'");
   }
+  const sortKeys = raw.values["sort-keys"] === true;
+  if (sortKeys && command === "validate") {
+    usageError("--sort-keys is only valid with 'format' or 'minify'");
+  }
+  const quiet = raw.values.quiet === true;
+  if (quiet && command !== "validate") {
+    usageError("--quiet is only valid with 'validate'");
+  }
 
-  return { command, file, fromStdin, indent, output: raw.values.output };
+  return { command, file, fromStdin, indent, output: raw.values.output, sortKeys, quiet };
 }
 
 function readStdin(): Promise<string> {
@@ -169,15 +229,26 @@ async function main(): Promise<void> {
   if (settings.command === "validate") {
     const result = validateJson(text);
     if (result.valid) {
-      process.stdout.write(`${source}: valid JSON\n`);
+      if (!settings.quiet) {
+        process.stdout.write(`${source}: valid JSON\n`);
+      }
       return;
     }
-    fail(`${source}: ${result.error.message}`);
+    fail(`${source}: ${formatSyntaxError(text, result.error)}`);
   }
 
-  const output = settings.command === "format"
-    ? formatJson(text, { indent: settings.indent })
-    : minifyJson(text);
+  const options = { indent: settings.indent, sortKeys: settings.sortKeys };
+  let output: string;
+  try {
+    output = settings.command === "format"
+      ? formatJson(text, options)
+      : minifyJson(text, options);
+  } catch (err) {
+    if (err instanceof Error && "line" in err && "column" in err) {
+      fail(`${source}: ${formatSyntaxError(text, err as JsonSyntaxError)}`);
+    }
+    throw err;
+  }
 
   if (settings.output !== undefined) {
     try {

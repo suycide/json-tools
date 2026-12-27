@@ -313,6 +313,7 @@ export function parseJson(text: string): JsonValue {
 
 export interface FormatOptions {
   indent?: number;
+  sortKeys?: boolean;
 }
 
 function escapeString(value: string): string {
@@ -338,28 +339,37 @@ function escapeString(value: string): string {
   return out + '"';
 }
 
-function serialize(value: JsonValue, level: number, indent: string, minified: boolean): string {
+interface SerializeOptions {
+  indent: string;
+  minified: boolean;
+  sortKeys: boolean;
+}
+
+function serialize(value: JsonValue, level: number, opts: SerializeOptions): string {
   if (value === null) return "null";
   if (typeof value === "boolean" || typeof value === "number") return String(value);
   if (typeof value === "string") return escapeString(value);
   if (Array.isArray(value)) {
     if (value.length === 0) return "[]";
-    if (minified) {
-      return "[" + value.map((item) => serialize(item, 0, indent, true)).join(",") + "]";
+    if (opts.minified) {
+      return "[" + value.map((item) => serialize(item, 0, opts)).join(",") + "]";
     }
-    const pad = indent.repeat(level + 1);
-    const closePad = indent.repeat(level);
-    const items = value.map((item) => pad + serialize(item, level + 1, indent, false));
+    const pad = opts.indent.repeat(level + 1);
+    const closePad = opts.indent.repeat(level);
+    const items = value.map((item) => pad + serialize(item, level + 1, opts));
     return "[\n" + items.join(",\n") + "\n" + closePad + "]";
   }
-  const keys = Object.keys(value);
-  if (keys.length === 0) return "{}";
-  if (minified) {
-    return "{" + keys.map((k) => escapeString(k) + ":" + serialize(value[k], 0, indent, true)).join(",") + "}";
+  let keys = Object.keys(value);
+  if (opts.sortKeys) {
+    keys = keys.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   }
-  const pad = indent.repeat(level + 1);
-  const closePad = indent.repeat(level);
-  const items = keys.map((k) => pad + escapeString(k) + ": " + serialize(value[k], level + 1, indent, false));
+  if (keys.length === 0) return "{}";
+  if (opts.minified) {
+    return "{" + keys.map((k) => escapeString(k) + ":" + serialize(value[k], 0, opts)).join(",") + "}";
+  }
+  const pad = opts.indent.repeat(level + 1);
+  const closePad = opts.indent.repeat(level);
+  const items = keys.map((k) => pad + escapeString(k) + ": " + serialize(value[k], level + 1, opts));
   return "{\n" + items.join(",\n") + "\n" + closePad + "}";
 }
 
@@ -369,12 +379,23 @@ export function formatJson(text: string, options: FormatOptions = {}): string {
     throw new RangeError("indent must be an integer between 0 and 8");
   }
   const value = parseJson(text);
-  return serialize(value, 0, " ".repeat(indentSize), false) + "\n";
+  return serialize(value, 0, { indent: " ".repeat(indentSize), minified: false, sortKeys: options.sortKeys === true }) + "\n";
 }
 
-export function minifyJson(text: string): string {
+export function minifyJson(text: string, options: FormatOptions = {}): string {
   const value = parseJson(text);
-  return serialize(value, 0, "", true);
+  return serialize(value, 0, { indent: "", minified: true, sortKeys: options.sortKeys === true });
+}
+
+export function formatSyntaxError(text: string, error: JsonSyntaxError): string {
+  const lines = text.split("\n");
+  const sourceLine = lines[error.line - 1];
+  if (sourceLine === undefined) {
+    return error.message;
+  }
+  const clean = sourceLine.replace(/\r$/, "");
+  const caret = " ".repeat(Math.max(0, error.column - 1)) + "^";
+  return `${error.message}\n  ${error.line} | ${clean}\n    | ${caret}`;
 }
 
 export function validateJson(text: string): { valid: true } | { valid: false; error: JsonSyntaxError } {
