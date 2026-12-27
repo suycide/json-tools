@@ -16,6 +16,7 @@ A small, offline, zero-dependency TypeScript (Node.js) command-line utility to v
 - Strict JSON parsing: rejects trailing commas, comments, unescaped control characters, invalid numbers, unpaired UTF-16 surrogate escapes, and trailing content; accepts an optional leading UTF-8 BOM.
 - Nesting depth is capped at 512 with a clear error instead of an uncaught JavaScript stack overflow.
 - Clear usage errors for conflicting options, such as `--output` with `validate`, plus suggestions for mistyped command names.
+- Clear processing errors for unreadable inputs (including directories), stdin read failures, and unwritable outputs; programmatic core functions reject non-string inputs with a `TypeError`.
 - Uses only Node.js built-in modules; no installation or network access required.
 
 ## Project structure
@@ -94,7 +95,7 @@ Exit codes:
 | `1` | Invalid JSON, unreadable input, or unwritable output |
 | `2` | Invalid command-line usage (bad option, conflicting options, extra arguments, missing input) |
 
-Usage errors print a `json-tools: <message>` line followed by `Try 'node src/cli.ts --help' for usage.` on stderr. Processing errors print `json-tools: <source>: <message>`; for syntax errors, the offending source line and a caret (`^`) under the exact column follow on stderr. Writing to a closed pipe (for example `| head`) exits with `0`.
+Usage errors print a `json-tools: <message>` line followed by `Try 'node src/cli.ts --help' for usage.` on stderr. Processing errors print `json-tools: <source>: <message>`; for syntax errors, the offending source line and a caret (`^`) under the exact column follow on stderr. Reading a directory as input reports `cannot read '<path>': is a directory`. Writing to a closed stdout or stderr pipe (for example `| head`) exits with `0`.
 
 ## Configuration
 
@@ -214,7 +215,7 @@ These print, respectively, `--indent must be an integer between 0 and 8`, `--out
 
 ## Programmatic use
 
-`src/core.ts` exports `parseJson(text): JsonValue`, `validateJson(text)`, `formatJson(text, options?)`, `minifyJson(text, options?)`, and `formatSyntaxError(text, error)`, plus the `JsonValue`, `Position`, and `FormatOptions` types and the `JsonSyntaxError` class (with `line`, `column`, and `detail`). `FormatOptions` accepts `indent` (integer `0`-`8`) and `sortKeys` (boolean, default `false`). Syntax errors throw `JsonSyntaxError`, while `validateJson` returns `{ valid: true }` or `{ valid: false, error }`. `formatJson` throws `RangeError` if `indent` is not an integer between `0` and `8`, or if the value exceeds the nesting depth limit of 512.
+`src/core.ts` exports `parseJson(text): JsonValue`, `validateJson(text)`, `formatJson(text, options?)`, `minifyJson(text, options?)`, and `formatSyntaxError(text, error)`, plus the `JsonValue`, `Position`, and `FormatOptions` types and the `JsonSyntaxError` class (with `line`, `column`, and `detail`). `FormatOptions` accepts `indent` (integer `0`-`8`) and `sortKeys` (boolean, default `false`). Syntax errors throw `JsonSyntaxError`, while `validateJson` returns `{ valid: true }` or `{ valid: false, error }`. `formatJson` throws `RangeError` if `indent` is not an integer between `0` and `8`, or if the value exceeds the nesting depth limit of 512. All exported functions throw `TypeError` when given a non-string `text`, and `formatSyntaxError` throws `TypeError` if `error` is not a `JsonSyntaxError`.
 
 ```ts
 import { formatJson, minifyJson, validateJson } from "./src/core.ts";

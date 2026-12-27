@@ -350,8 +350,15 @@ class Parser {
   }
 }
 
+function requireText(text: string, fn: string): string {
+  if (typeof text !== "string") {
+    throw new TypeError(`${fn} expects a string input`);
+  }
+  return text;
+}
+
 export function parseJson(text: string): JsonValue {
-  return new Parser(text).parse();
+  return new Parser(requireText(text, "parseJson")).parse();
 }
 
 export interface FormatOptions {
@@ -458,14 +465,14 @@ function resolveIndent(indent: number | undefined): string {
 export function formatJson(text: string, options: FormatOptions = {}): string {
   const indent = resolveIndent(options.indent);
   const out: string[] = [];
-  serialize(parseJson(text), 0, makeSerializeOptions(indent, options.sortKeys === true), out);
+  serialize(parseJson(requireText(text, "formatJson")), 0, makeSerializeOptions(indent, options.sortKeys === true), out);
   out.push("\n");
   return out.join("");
 }
 
 export function minifyJson(text: string, options: FormatOptions = {}): string {
   const out: string[] = [];
-  serialize(parseJson(text), 0, makeSerializeOptions("", options.sortKeys === true), out);
+  serialize(parseJson(requireText(text, "minifyJson")), 0, makeSerializeOptions("", options.sortKeys === true), out);
   return out.join("");
 }
 
@@ -485,8 +492,12 @@ function lineTextAt(text: string, line: number): string | undefined {
 }
 
 export function formatSyntaxError(text: string, error: JsonSyntaxError): string {
-  const cleanText = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  const sourceLine = lineTextAt(cleanText, error.line);
+  if (!(error instanceof JsonSyntaxError)) {
+    throw new TypeError("formatSyntaxError expects a JsonSyntaxError");
+  }
+  const cleanText = requireText(text, "formatSyntaxError");
+  const stripped = cleanText.charCodeAt(0) === 0xfeff ? cleanText.slice(1) : cleanText;
+  const sourceLine = lineTextAt(stripped, error.line);
   if (sourceLine === undefined) {
     return error.message;
   }
@@ -495,6 +506,7 @@ export function formatSyntaxError(text: string, error: JsonSyntaxError): string 
 }
 
 export function validateJson(text: string): { valid: true } | { valid: false; error: JsonSyntaxError } {
+  requireText(text, "validateJson");
   try {
     parseJson(text);
     return { valid: true };

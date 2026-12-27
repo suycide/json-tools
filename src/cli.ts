@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { readFileSync, writeFileSync } from "node:fs";
-import { formatJson, formatSyntaxError, minifyJson, validateJson, type JsonSyntaxError } from "./core.ts";
+import { readFileSync, statSync, writeFileSync } from "node:fs";
+import { formatJson, formatSyntaxError, JsonSyntaxError, minifyJson, validateJson } from "./core.ts";
 
 type Command = "validate" | "format" | "minify";
 
@@ -209,12 +209,20 @@ function finalizeCli(raw: ParsedArgs, hasSeparator: boolean): Settings {
 }
 
 function readStdin(): Promise<string> {
-  return new Promise((resolve, reject) => {
+  return new Promise((resolve) => {
     const chunks: Buffer[] = [];
     process.stdin.on("data", (chunk: Buffer) => chunks.push(chunk));
     process.stdin.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
-    process.stdin.on("error", reject);
+    process.stdin.on("error", (err: Error) => {
+      inputError(`cannot read from stdin: ${err.message}`);
+    });
+    process.stdin.resume();
   });
+}
+
+function inputError(message: string): never {
+  process.stderr.write(`json-tools: ${message}\n`);
+  process.exit(1);
 }
 
 async function main(): Promise<void> {
@@ -227,9 +235,16 @@ async function main(): Promise<void> {
     source = "<stdin>";
   } else if (settings.file !== undefined) {
     try {
+      const stat = statSync(settings.file);
+      if (stat.isDirectory()) {
+        inputError(`cannot read '${settings.file}': is a directory`);
+      }
       text = readFileSync(settings.file, "utf8");
     } catch (err) {
-      fail(`cannot read '${settings.file}': ${err instanceof Error ? err.message : String(err)}`);
+      if (err instanceof Error && "code" in err && err.code === "EISDIR") {
+        inputError(`cannot read '${settings.file}': is a directory`);
+      }
+      inputError(`cannot read '${settings.file}': ${err instanceof Error ? err.message : String(err)}`);
     }
     source = settings.file;
   } else if (process.stdin.isTTY) {
@@ -257,10 +272,10 @@ async function main(): Promise<void> {
       ? formatJson(text, options)
       : minifyJson(text, options);
   } catch (err) {
-    if (err instanceof Error && "line" in err && "column" in err) {
-      fail(`${source}: ${formatSyntaxError(text, err as JsonSyntaxError)}`);
+    if (err instanceof JsonSyntaxError) {
+      fail(`${source}: ${formatSyntaxError(text, err)}`);
     }
-    throw err;
+    inputError(`${source}: ${err instanceof Error ? err.message : String(err)}`);
   }
 
   if (settings.output !== undefined && settings.output !== "-") {
@@ -280,6 +295,13 @@ process.stdout.on("error", (err: Error & { code?: string }) => {
     process.exit(0);
   }
   fail(`cannot write to stdout: ${err.message}`);
+});
+
+process.stderr.on("error", (err: Error & { code?: string }) => {
+  if (err.code === "EPIPE") {
+    process.exit(0);
+  }
+  process.exit(1);
 });
 
 main().catch((err: unknown) => {
