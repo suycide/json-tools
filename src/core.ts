@@ -102,11 +102,11 @@ class Parser {
   }
 
   private consumeDigits(): string {
-    let digits = "";
+    const start = this.index;
     while (this.isDigit(this.peek())) {
-      digits += this.advance();
+      this.advance();
     }
-    return digits;
+    return this.text.slice(start, this.index);
   }
 
   private parseValue(): JsonValue {
@@ -231,7 +231,8 @@ class Parser {
 
   private parseString(): string {
     this.advance();
-    let out = "";
+    const chunks: string[] = [];
+    let runStart = this.index;
     while (true) {
       if (this.index >= this.text.length) {
         throw this.fail("unterminated string");
@@ -240,36 +241,38 @@ class Parser {
       const ch = this.advance();
       const code = ch.charCodeAt(0);
       if (ch === '"') {
-        return out;
+        chunks.push(this.text.slice(runStart, this.index - 1));
+        return chunks.length === 1 ? chunks[0] : chunks.join("");
       }
       if (code < 0x20) {
         throw this.failAt("unescaped control character in string", pos);
       }
       if (ch !== "\\") {
-        out += ch;
         continue;
       }
+      chunks.push(this.text.slice(runStart, this.index - 1));
       if (this.index >= this.text.length) {
         throw this.fail("unterminated escape sequence");
       }
       const esc = this.advance();
       switch (esc) {
-        case '"': out += '"'; break;
-        case "\\": out += "\\"; break;
-        case "/": out += "/"; break;
-        case "b": out += "\b"; break;
-        case "f": out += "\f"; break;
-        case "n": out += "\n"; break;
-        case "r": out += "\r"; break;
-        case "t": out += "\t"; break;
-        case "u": out += this.parseUnicodeEscape(); break;
+        case '"': chunks.push('"'); break;
+        case "\\": chunks.push("\\"); break;
+        case "/": chunks.push("/"); break;
+        case "b": chunks.push("\b"); break;
+        case "f": chunks.push("\f"); break;
+        case "n": chunks.push("\n"); break;
+        case "r": chunks.push("\r"); break;
+        case "t": chunks.push("\t"); break;
+        case "u": chunks.push(this.parseUnicodeEscape()); break;
         default: throw this.fail(`invalid escape sequence '\\${esc}'`);
       }
+      runStart = this.index;
     }
   }
 
   private parseHex4(): number {
-    let hex = "";
+    const start = this.index;
     for (let i = 0; i < 4; i += 1) {
       if (this.index >= this.text.length) {
         throw this.fail("incomplete unicode escape");
@@ -278,9 +281,8 @@ class Parser {
       if (!/[0-9a-fA-F]/.test(ch)) {
         throw this.fail("invalid hexadecimal digit in unicode escape");
       }
-      hex += ch;
     }
-    return parseInt(hex, 16);
+    return parseInt(this.text.slice(start, this.index), 16);
   }
 
   private parseUnicodeEscape(): string {
@@ -305,41 +307,42 @@ class Parser {
 
   private parseNumber(): number {
     const start = this.position();
-    let raw = "";
+    const numStart = this.index;
     if (this.peek() === "-") {
-      raw += this.advance();
+      this.advance();
     }
     const first = this.peek();
     if (first === undefined) {
       throw this.failAt("unexpected end of input in number", start);
     }
     if (first === "0") {
-      raw += this.advance();
+      this.advance();
     } else if (first >= "1" && first <= "9") {
-      raw += this.advance() + this.consumeDigits();
+      this.advance();
+      this.consumeDigits();
     } else {
       throw this.failAt("invalid number", start);
     }
     if (this.peek() === ".") {
-      raw += this.advance();
+      this.advance();
       if (!this.isDigit(this.peek())) {
         throw this.failAt("expected digit after decimal point", start);
       }
-      raw += this.consumeDigits();
+      this.consumeDigits();
     }
     const exp = this.peek();
     if (exp === "e" || exp === "E") {
-      raw += this.advance();
+      this.advance();
       const sign = this.peek();
       if (sign === "+" || sign === "-") {
-        raw += this.advance();
+        this.advance();
       }
       if (!this.isDigit(this.peek())) {
         throw this.failAt("expected digit in exponent", start);
       }
-      raw += this.consumeDigits();
+      this.consumeDigits();
     }
-    const value = Number(raw);
+    const value = Number(this.text.slice(numStart, this.index));
     if (!Number.isFinite(value)) {
       throw this.failAt("number out of range", start);
     }
@@ -356,78 +359,92 @@ export interface FormatOptions {
   sortKeys?: boolean;
 }
 
-function escapeString(value: string): string {
-  let out = '"';
+const ESCAPE_MAP: Record<number, string> = {
+  0x22: '\\"',
+  0x5c: "\\\\",
+  0x08: "\\b",
+  0x0c: "\\f",
+  0x0a: "\\n",
+  0x0d: "\\r",
+  0x09: "\\t",
+};
+
+function writeEscapedString(value: string, out: string[]): void {
+  out.push('"');
+  let runStart = 0;
   for (let i = 0; i < value.length; i += 1) {
     const code = value.charCodeAt(i);
-    switch (code) {
-      case 0x22: out += '\\"'; break;
-      case 0x5c: out += "\\\\"; break;
-      case 0x08: out += "\\b"; break;
-      case 0x0c: out += "\\f"; break;
-      case 0x0a: out += "\\n"; break;
-      case 0x0d: out += "\\r"; break;
-      case 0x09: out += "\\t"; break;
-      default:
-        if (code < 0x20 || (code >= 0xd800 && code <= 0xdfff)) {
-          out += "\\u" + code.toString(16).padStart(4, "0");
-        } else {
-          out += value[i];
-        }
+    const replacement = ESCAPE_MAP[code];
+    if (replacement !== undefined) {
+      if (i > runStart) out.push(value.slice(runStart, i));
+      out.push(replacement);
+      runStart = i + 1;
+    } else if (code < 0x20 || (code >= 0xd800 && code <= 0xdfff)) {
+      if (i > runStart) out.push(value.slice(runStart, i));
+      out.push("\\u" + code.toString(16).padStart(4, "0"));
+      runStart = i + 1;
     }
   }
-  return out + '"';
+  if (runStart < value.length) out.push(value.slice(runStart));
+  out.push('"');
 }
 
 interface SerializeOptions {
-  indent: string;
+  indentLevels: string[];
   sortKeys: boolean;
 }
 
-function serializeCollection(
-  entries: string[],
-  open: string,
-  close: string,
-  level: number,
-  opts: SerializeOptions,
-): string {
-  if (entries.length === 0) return open + close;
-  if (opts.indent === "") {
-    return open + entries.join(",") + close;
+function makeSerializeOptions(indent: string, sortKeys: boolean): SerializeOptions {
+  const indentLevels: string[] = [""];
+  for (let level = 1; level <= MAX_DEPTH + 1; level += 1) {
+    indentLevels.push(indent === "" ? "" : indentLevels[level - 1] + indent);
   }
-  const pad = opts.indent.repeat(level + 1);
-  const closePad = opts.indent.repeat(level);
-  return open + "\n" + entries.map((entry) => pad + entry).join(",\n") + "\n" + closePad + close;
+  return { indentLevels, sortKeys };
 }
 
-function serialize(value: JsonValue, level: number, opts: SerializeOptions): string {
-  if (value === null) return "null";
-  if (typeof value === "boolean" || typeof value === "number") return String(value);
-  if (typeof value === "string") return escapeString(value);
+function serialize(value: JsonValue, level: number, opts: SerializeOptions, out: string[]): void {
+  if (value === null) {
+    out.push("null");
+    return;
+  }
+  if (typeof value === "boolean" || typeof value === "number") {
+    out.push(String(value));
+    return;
+  }
+  if (typeof value === "string") {
+    writeEscapedString(value, out);
+    return;
+  }
   if (level >= MAX_DEPTH) {
     throw new RangeError(`maximum nesting depth of ${MAX_DEPTH} exceeded`);
   }
   if (Array.isArray(value)) {
-    return serializeCollection(
-      value.map((item) => serialize(item, level + 1, opts)),
-      "[",
-      "]",
-      level,
-      opts,
-    );
+    out.push("[");
+    for (let i = 0; i < value.length; i += 1) {
+      if (i > 0) out.push(",");
+      if (opts.indentLevels[1] !== "") out.push("\n", opts.indentLevels[level + 1]);
+      serialize(value[i], level + 1, opts, out);
+    }
+    if (opts.indentLevels[1] !== "") out.push("\n", opts.indentLevels[level]);
+    out.push("]");
+    return;
   }
   let keys = Object.keys(value);
   if (opts.sortKeys) {
     keys = keys.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   }
-  const separator = opts.indent === "" ? ":" : ": ";
-  return serializeCollection(
-    keys.map((k) => escapeString(k) + separator + serialize(value[k], level + 1, opts)),
-    "{",
-    "}",
-    level,
-    opts,
-  );
+  const pretty = opts.indentLevels[1] !== "";
+  const separator = pretty ? ": " : ":";
+  out.push("{");
+  for (let i = 0; i < keys.length; i += 1) {
+    if (i > 0) out.push(",");
+    if (pretty) out.push("\n", opts.indentLevels[level + 1]);
+    writeEscapedString(keys[i], out);
+    out.push(separator);
+    serialize(value[keys[i]], level + 1, opts, out);
+  }
+  if (pretty) out.push("\n", opts.indentLevels[level]);
+  out.push("}");
 }
 
 function resolveIndent(indent: number | undefined): string {
@@ -440,17 +457,36 @@ function resolveIndent(indent: number | undefined): string {
 
 export function formatJson(text: string, options: FormatOptions = {}): string {
   const indent = resolveIndent(options.indent);
-  return serialize(parseJson(text), 0, { indent, sortKeys: options.sortKeys === true }) + "\n";
+  const out: string[] = [];
+  serialize(parseJson(text), 0, makeSerializeOptions(indent, options.sortKeys === true), out);
+  out.push("\n");
+  return out.join("");
 }
 
 export function minifyJson(text: string, options: FormatOptions = {}): string {
-  return serialize(parseJson(text), 0, { indent: "", sortKeys: options.sortKeys === true });
+  const out: string[] = [];
+  serialize(parseJson(text), 0, makeSerializeOptions("", options.sortKeys === true), out);
+  return out.join("");
+}
+
+function lineTextAt(text: string, line: number): string | undefined {
+  if (line < 1) return undefined;
+  let current = 1;
+  let start = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const ch = text[i];
+    if (ch !== "\n" && ch !== "\r") continue;
+    if (current === line) return text.slice(start, i);
+    if (ch === "\r" && text[i + 1] === "\n") i += 1;
+    start = i + 1;
+    current += 1;
+  }
+  return current === line ? text.slice(start) : undefined;
 }
 
 export function formatSyntaxError(text: string, error: JsonSyntaxError): string {
   const cleanText = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
-  const lines = cleanText.split(/\r\n|\n|\r/);
-  const sourceLine = lines[error.line - 1];
+  const sourceLine = lineTextAt(cleanText, error.line);
   if (sourceLine === undefined) {
     return error.message;
   }
