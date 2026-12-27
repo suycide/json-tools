@@ -15,7 +15,7 @@ A small, offline, zero-dependency TypeScript (Node.js) command-line utility to v
 - Syntax error messages include the offending source line and a caret pointing to the exact column (consistent for LF, CRLF, and CR line endings, and with a leading UTF-8 BOM).
 - Strict JSON parsing: rejects trailing commas, comments, unescaped control characters, invalid numbers, unpaired UTF-16 surrogate escapes, and trailing content; accepts an optional leading UTF-8 BOM.
 - Nesting depth is capped at 512 with a clear error instead of an uncaught JavaScript stack overflow.
-- Clear usage errors for conflicting options, such as `--output` with `validate`, plus suggestions for mistyped command names.
+- Clear usage errors for conflicting or repeated options, such as `--output` with `validate` or `-i 2 --indent 4`, plus suggestions for mistyped command names.
 - Clear processing errors for unreadable inputs (including directories), stdin read failures, and unwritable outputs; programmatic core functions reject non-string inputs with a `TypeError`.
 - Uses only Node.js built-in modules; no installation or network access required.
 
@@ -80,6 +80,7 @@ Options:
 - `-h`, `--help` - show help, including examples.
 - `-V`, `--version` - show the version (`1.0.0`).
 - `--` - stop parsing options so remaining arguments are treated as positional, including file paths starting with `-`.
+- Each option except `-h`/`--help` and `-V`/`--version` may be given at most once; short and long aliases count as the same option (`-i 2 --indent 4` is a usage error).
 
 Input selection:
 
@@ -224,7 +225,7 @@ node src/cli.ts validate --output out.json examples/sample.json
 node src/cli.ts format --stdin examples/sample.json
 ```
 
-These print, respectively, `--indent must be an integer between 0 and 8`, `--output is only valid with 'format' or 'minify'`, and `cannot combine --stdin with a file path`, each followed by the `--help` hint. Mistyped command names include a suggestion, e.g. `node src/cli.ts formt examples/sample.json` prints `unknown command 'formt'. Did you mean 'format'?`.
+These print, respectively, `--indent must be an integer between 0 and 8`, `--output is only valid with 'format' or 'minify'`, and `cannot combine --stdin with a file path`, each followed by the `--help` hint. Repeating an option (for example `node src/cli.ts format -i 2 --indent 4 examples/sample.json`) prints `option '--indent' specified more than once`. Mistyped command names include a suggestion, e.g. `node src/cli.ts formt examples/sample.json` prints `unknown command 'formt'. Did you mean 'format'?`.
 
 ## Programmatic use
 

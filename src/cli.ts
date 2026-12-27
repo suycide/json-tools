@@ -12,6 +12,22 @@ const MIN_INDENT = 0;
 const MAX_INDENT = 8;
 const USAGE_HINT = "Try 'node src/cli.ts --help' for usage.";
 
+const OPTION_NAMES: Readonly<Record<string, string>> = {
+  i: "--indent",
+  indent: "--indent",
+  o: "--output",
+  output: "--output",
+  s: "--sort-keys",
+  "sort-keys": "--sort-keys",
+  q: "--quiet",
+  quiet: "--quiet",
+  stdin: "--stdin",
+  h: "--help",
+  help: "--help",
+  V: "--version",
+  version: "--version",
+};
+
 const HELP = `json-tools - validate, format and minify JSON with line/column error reporting
 
 Usage:
@@ -38,6 +54,8 @@ Options:
   -V, --version       Show the version number
   --                  Stop parsing options; treat remaining arguments as
                       positional, including file paths starting with '-'
+  Each option except --help and --version may be specified at most once
+  (short and long forms count together); repeating one is a usage error.
 
 Input:
   A file path is read as UTF-8. '-' or --stdin reads standard input.
@@ -130,10 +148,37 @@ function suggestCommand(name: string): string {
   return best === undefined ? "" : ` Did you mean '${best}'?`;
 }
 
+function findDuplicateOption(args: string[]): string | undefined {
+  const seen = new Set<string>();
+  for (const arg of args) {
+    if (arg.startsWith("--")) {
+      const eq = arg.indexOf("=");
+      const name = (eq === -1 ? arg.slice(2) : arg.slice(2, eq)).toLowerCase();
+      const canonical = OPTION_NAMES[name];
+      if (canonical === undefined || canonical === "--help" || canonical === "--version") continue;
+      if (seen.has(canonical)) return canonical;
+      seen.add(canonical);
+    } else if (arg.startsWith("-") && arg.length > 1) {
+      for (const ch of arg.slice(1)) {
+        const canonical = OPTION_NAMES[ch];
+        if (canonical === undefined || canonical === "--help" || canonical === "--version") continue;
+        if (seen.has(canonical)) return canonical;
+        seen.add(canonical);
+      }
+    }
+  }
+  return undefined;
+}
+
 function parseCli(argv: string[]): Settings {
   const separator = argv.indexOf("--");
   const optionArgs = separator === -1 ? argv : argv.slice(0, separator);
   const trailingArgs = separator === -1 ? [] : argv.slice(separator + 1);
+
+  const duplicate = findDuplicateOption(optionArgs);
+  if (duplicate !== undefined) {
+    usageError(`option '${duplicate}' specified more than once`);
+  }
 
   let raw: ParsedArgs;
   try {
