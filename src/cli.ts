@@ -8,30 +8,39 @@ const VERSION = "1.0.0";
 const HELP = `json-tools - validate, format and minify JSON with line/column error reporting
 
 Usage:
-  node src/cli.ts [options] <command> [file]
+  node src/cli.ts [options] [command] [file]
   node src/cli.ts [options] -
 
-Commands:
+Commands (default: validate):
   validate            Check JSON syntax and report the exact line and column of errors
   format              Pretty-print JSON (default indent: 2 spaces)
   minify              Remove unnecessary whitespace
 
 Options:
   --indent <n>        Indentation width for format, 0-8 (default: 2)
-  --output <file>     Write result to a file instead of stdout
+  --output <file>     Write result to a file instead of stdout (format and minify only)
   --stdin             Read JSON from standard input
   -                   Shorthand for --stdin
   --help              Show this help message
   --version           Show the version number
 
-If no command is given, 'validate' is assumed.
-If no file or --stdin is given, standard input is read when piped;
-otherwise an error is reported.
+Input:
+  If no command is given, 'validate' is assumed.
+  If no file or --stdin is given, standard input is read when piped;
+  otherwise an error is reported. Cannot combine --stdin with a file path.
 
 Exit codes:
   0   Success (or valid JSON with validate)
   1   Invalid JSON or processing error
   2   Invalid command-line usage
+
+Examples:
+  node src/cli.ts validate examples/sample.json
+  node src/cli.ts validate examples/invalid.json
+  node src/cli.ts format --indent 4 examples/sample.json
+  node src/cli.ts minify --output compact.json examples/sample.json
+  echo '{"a":1,"b":[true,null]}' | node src/cli.ts format -
+  npm start -- --version
 `;
 
 type Command = "validate" | "format" | "minify";

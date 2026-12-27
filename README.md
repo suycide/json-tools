@@ -55,23 +55,38 @@ The `bin` entry maps `json-tools` to `./src/cli.ts` for environments that link p
 
 ```text
 node src/cli.ts [options] [command] [file]
+node src/cli.ts [options] -
 ```
 
 Commands (default: `validate`):
 
-- `validate` - check syntax and report line/column of errors.
-- `format` - pretty-print JSON.
-- `minify` - compact JSON onto a single line.
+- `validate` - check syntax and report line/column of errors; prints `<source>: valid JSON` on success.
+- `format` - pretty-print JSON with configurable indentation (prints a trailing newline).
+- `minify` - compact JSON onto a single line (no trailing newline).
 
 Options:
 
-- `--indent <n>` - indentation width for `format`, integer 0-8 (default `2`).
-- `--output <file>` - write output to a file instead of stdout (`format` and `minify` only).
-- `--stdin` or `-` - read JSON from standard input.
-- `--help` - show help.
-- `--version` - show the version.
+- `--indent <n>` - indentation width for `format`, integer `0`-`8` (default `2`). Ignored by `validate` and `minify`, but still validated when provided.
+- `--output <file>` - write the result to a file instead of stdout; allowed only with `format` and `minify`, and requires a non-empty path.
+- `--stdin` or `-` - read JSON from standard input. Cannot be combined with a file path.
+- `--help` - show help, including examples.
+- `--version` - show the version (`1.0.0`).
 
-Exit codes: `0` on success, `1` on invalid JSON or I/O errors, `2` on invalid CLI usage.
+Input selection:
+
+- A file path reads that file as UTF-8. `-` or `--stdin` reads standard input.
+- If neither a file nor `--stdin` is given, standard input is read when it is piped/redirected; in an interactive terminal an error is reported and usage is shown.
+- `<source>` in `validate` messages is the file path, or `<stdin>` for standard input.
+
+Exit codes:
+
+| Code | Meaning |
+| --- | --- |
+| `0` | Success (including `validate` on valid JSON) |
+| `1` | Invalid JSON, unreadable input, or unwritable output |
+| `2` | Invalid command-line usage (bad option, conflicting options, extra arguments, missing input) |
+
+Usage errors print a `json-tools: <message>` line followed by `Try 'node src/cli.ts --help' for usage.` on stderr. Processing errors print a single `json-tools: <message>` line on stderr. Writing to a closed pipe (for example `| head`) exits with `0`.
 
 ## Configuration
 
@@ -83,10 +98,19 @@ No configuration files are required. Command-line options (`--indent`, `--output
 
 ## Examples
 
-Validate a valid file:
+Show help and version:
+
+```bash
+node src/cli.ts --help
+npm start -- --help
+node src/cli.ts --version
+```
+
+Validate a valid file (omitting the command also runs `validate`):
 
 ```bash
 node src/cli.ts validate examples/sample.json
+node src/cli.ts examples/sample.json
 ```
 
 Output:
@@ -95,34 +119,82 @@ Output:
 examples/sample.json: valid JSON
 ```
 
-Validate an invalid file (line/column error):
+Validate an invalid file (line/column error, exit code `1`):
 
 ```bash
 node src/cli.ts validate examples/invalid.json
 ```
 
-Output (exit code 1):
+Output:
 
 ```text
-json-tools: examples/invalid.json: JSON syntax error at line 4, column 1: unexpected character '}'
+json-tools: examples/invalid.json: JSON syntax error at line 4, column 1: expected a quoted object key
 ```
 
-Format with 4-space indentation:
+Format with the default 2-space indentation:
+
+```bash
+node src/cli.ts format examples/sample.json
+```
+
+Format with 4-space indentation, or with no indentation (`--indent 0`):
 
 ```bash
 node src/cli.ts format --indent 4 examples/sample.json
+node src/cli.ts format --indent 0 examples/sample.json
 ```
 
-Minify to a file:
+Minify to stdout or to a file:
 
 ```bash
+node src/cli.ts minify examples/sample.json
 node src/cli.ts minify --output compact.json examples/sample.json
 ```
 
-Read from standard input:
+Read from standard input using `-`, `--stdin`, or a pipe (command defaults to `validate` when piped):
 
 ```bash
 echo '{"a":1,"b":[true,null]}' | node src/cli.ts format -
+echo '{"a":1}' | node src/cli.ts format --stdin
+echo '{"a":1}' | node src/cli.ts
+```
+
+Example `format` output for `echo '{"a":1,"b":[true,null]}' | node src/cli.ts format -`:
+
+```json
+{
+  "a": 1,
+  "b": [
+    true,
+    null
+  ]
+}
+```
+
+Example `minify` output for the same input: `{"a":1,"b":[true,null]}`.
+
+Common usage errors (exit code `2`):
+
+```bash
+node src/cli.ts format --indent 9 examples/sample.json
+node src/cli.ts validate --output out.json examples/sample.json
+node src/cli.ts format --stdin examples/sample.json
+```
+
+These print, respectively, `--indent must be an integer between 0 and 8`, `--output is only valid with 'format' or 'minify'`, and `cannot combine --stdin with a file path`, each followed by the `--help` hint.
+
+## Programmatic use
+
+`src/core.ts` exports `parseJson(text): JsonValue`, `validateJson(text)`, `formatJson(text, options?)`, and `minifyJson(text)`, plus the `JsonValue`, `Position`, and `FormatOptions` types and the `JsonSyntaxError` class (with `line`, `column`, and `detail`). Syntax errors throw `JsonSyntaxError`, while `validateJson` returns `{ valid: true }` or `{ valid: false, error }`. `formatJson` throws `RangeError` if `indent` is not an integer between `0` and `8`.
+
+```ts
+import { formatJson, minifyJson, validateJson } from "./src/core.ts";
+
+const result = validateJson('{"a":1}');
+if (result.valid) {
+  console.log(formatJson('{"a":1}', { indent: 4 }));
+  console.log(minifyJson('{"a":1}'));
+}
 ```
 
 ## Limitations
