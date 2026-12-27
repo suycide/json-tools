@@ -11,10 +11,10 @@ export interface Position {
   column: number;
 }
 
-const MIN_INDENT = 0;
-const MAX_INDENT = 8;
-const DEFAULT_INDENT = 2;
-const MAX_DEPTH = 512;
+export const MIN_INDENT = 0;
+export const MAX_INDENT = 8;
+export const DEFAULT_INDENT = 2;
+export const MAX_DEPTH = 512;
 
 export class JsonSyntaxError extends Error {
   readonly line: number;
@@ -454,12 +454,22 @@ function serialize(value: JsonValue, level: number, opts: SerializeOptions, out:
   out.push("}");
 }
 
-function resolveIndent(indent: number | undefined): string {
-  const size = indent ?? DEFAULT_INDENT;
-  if (!Number.isInteger(size) || size < MIN_INDENT || size > MAX_INDENT) {
-    throw new RangeError(`indent must be an integer between ${MIN_INDENT} and ${MAX_INDENT}`);
+export function parseIndent(value: string): number {
+  if (!/^[0-9]+$/.test(value)) {
+    throw new RangeError(`--indent must be an integer between ${MIN_INDENT} and ${MAX_INDENT}`);
   }
-  return " ".repeat(size);
+  return validateIndent(Number(value), "--indent");
+}
+
+function validateIndent(size: number, label: string): number {
+  if (!Number.isInteger(size) || size < MIN_INDENT || size > MAX_INDENT) {
+    throw new RangeError(`${label} must be an integer between ${MIN_INDENT} and ${MAX_INDENT}`);
+  }
+  return size;
+}
+
+function resolveIndent(indent: number | undefined): string {
+  return " ".repeat(validateIndent(indent ?? DEFAULT_INDENT, "indent"));
 }
 
 export function formatJson(text: string, options: FormatOptions = {}): string {

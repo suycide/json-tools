@@ -1,15 +1,20 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { readFileSync, statSync, writeFileSync } from "node:fs";
-import { formatJson, formatSyntaxError, JsonSyntaxError, minifyJson, validateJson } from "./core.ts";
+import {
+  DEFAULT_INDENT,
+  formatJson,
+  formatSyntaxError,
+  JsonSyntaxError,
+  minifyJson,
+  parseIndent,
+  validateJson,
+} from "./core.ts";
 
 type Command = "validate" | "format" | "minify";
 
 const VERSION = "1.0.0";
 const COMMANDS: readonly Command[] = ["validate", "format", "minify"];
-const DEFAULT_INDENT = 2;
-const MIN_INDENT = 0;
-const MAX_INDENT = 8;
 const USAGE_HINT = "Try 'node src/cli.ts --help' for usage.";
 
 const OPTION_NAMES: Readonly<Record<string, string>> = {
@@ -122,7 +127,7 @@ function usageError(message: string): never {
   process.exit(2);
 }
 
-function fail(message: string): never {
+function inputError(message: string): never {
   process.stderr.write(`json-tools: ${message}\n`);
   process.exit(1);
 }
@@ -214,16 +219,11 @@ function finalizeCli(raw: ParsedArgs, hasSeparator: boolean): Settings {
 
   let indent = DEFAULT_INDENT;
   if (raw.values.indent !== undefined) {
-    const parsed = Number(raw.values.indent);
-    if (
-      !/^[0-9]+$/.test(raw.values.indent) ||
-      !Number.isInteger(parsed) ||
-      parsed < MIN_INDENT ||
-      parsed > MAX_INDENT
-    ) {
-      usageError(`--indent must be an integer between ${MIN_INDENT} and ${MAX_INDENT}`);
+    try {
+      indent = parseIndent(raw.values.indent);
+    } catch (err) {
+      usageError(err instanceof Error ? err.message : "invalid --indent value");
     }
-    indent = parsed;
   }
 
   const positionals = raw.positionals;
@@ -288,11 +288,6 @@ function readStdin(): Promise<string> {
   });
 }
 
-function inputError(message: string): never {
-  process.stderr.write(`json-tools: ${message}\n`);
-  process.exit(1);
-}
-
 async function main(): Promise<void> {
   const settings = parseCli(process.argv.slice(2));
 
@@ -330,7 +325,7 @@ async function main(): Promise<void> {
       }
       return;
     }
-    fail(`${source}: ${formatSyntaxError(text, result.error)}`);
+    inputError(`${source}: ${formatSyntaxError(text, result.error)}`);
   }
 
   const options = { indent: settings.indent, sortKeys: settings.sortKeys };
@@ -341,7 +336,7 @@ async function main(): Promise<void> {
       : minifyJson(text, options);
   } catch (err) {
     if (err instanceof JsonSyntaxError) {
-      fail(`${source}: ${formatSyntaxError(text, err)}`);
+      inputError(`${source}: ${formatSyntaxError(text, err)}`);
     }
     inputError(`${source}: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -350,7 +345,7 @@ async function main(): Promise<void> {
     try {
       writeFileSync(settings.output, output, "utf8");
     } catch (err) {
-      fail(`cannot write '${settings.output}': ${err instanceof Error ? err.message : String(err)}`);
+      inputError(`cannot write '${settings.output}': ${err instanceof Error ? err.message : String(err)}`);
     }
     return;
   }
@@ -362,7 +357,7 @@ process.stdout.on("error", (err: Error & { code?: string }) => {
   if (err.code === "EPIPE") {
     process.exit(0);
   }
-  fail(`cannot write to stdout: ${err.message}`);
+  inputError(`cannot write to stdout: ${err.message}`);
 });
 
 process.stderr.on("error", (err: Error & { code?: string }) => {
@@ -373,5 +368,5 @@ process.stderr.on("error", (err: Error & { code?: string }) => {
 });
 
 main().catch((err: unknown) => {
-  fail(err instanceof Error ? err.message : String(err));
+  inputError(err instanceof Error ? err.message : String(err));
 });
