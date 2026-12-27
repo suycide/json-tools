@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { readFileSync, writeFileSync } from "node:fs";
-import { formatJson, minifyJson, validateJson, JsonSyntaxError } from "./core.ts";
+import { formatJson, minifyJson, validateJson } from "./core.ts";
 
 const VERSION = "1.0.0";
 
@@ -111,6 +111,12 @@ function parseCli(argv: string[]): Settings {
   if (fromStdin && file !== undefined) {
     usageError("cannot combine --stdin with a file path");
   }
+  if (raw.values.output !== undefined && raw.values.output === "") {
+    usageError("--output requires a non-empty file path");
+  }
+  if (raw.values.output !== undefined && command === "validate") {
+    usageError("--output is only valid with 'format' or 'minify'");
+  }
 
   return { command, file, fromStdin, indent, output: raw.values.output };
 }
@@ -176,9 +182,13 @@ async function main(): Promise<void> {
   process.stdout.write(output);
 }
 
-main().catch((err: unknown) => {
-  if (err instanceof JsonSyntaxError) {
-    fail(err.message);
+process.stdout.on("error", (err: Error & { code?: string }) => {
+  if (err.code === "EPIPE") {
+    process.exit(0);
   }
+  fail(`cannot write to stdout: ${err.message}`);
+});
+
+main().catch((err: unknown) => {
   fail(err instanceof Error ? err.message : String(err));
 });

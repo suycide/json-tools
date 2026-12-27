@@ -9,7 +9,8 @@ A small, offline, zero-dependency TypeScript (Node.js) command-line utility to v
 - Minify JSON by removing all optional whitespace.
 - Read from a file, from standard input (`--stdin` or `-`), or from a pipe.
 - Write formatted or minified output to stdout or to a file with `--output`.
-- Strict JSON parsing: rejects trailing commas, comments, unescaped control characters, invalid numbers, and trailing content.
+- Strict JSON parsing: rejects trailing commas, comments, unescaped control characters, invalid numbers, unpaired UTF-16 surrogate escapes, and trailing content; accepts an optional leading UTF-8 BOM.
+- Clear usage errors for conflicting options, such as `--output` with `validate`.
 - Uses only Node.js built-in modules; no installation or network access required.
 
 ## Project structure
@@ -65,7 +66,7 @@ Commands (default: `validate`):
 Options:
 
 - `--indent <n>` - indentation width for `format`, integer 0-8 (default `2`).
-- `--output <file>` - write output to a file instead of stdout.
+- `--output <file>` - write output to a file instead of stdout (`format` and `minify` only).
 - `--stdin` or `-` - read JSON from standard input.
 - `--help` - show help.
 - `--version` - show the version.

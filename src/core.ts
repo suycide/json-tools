@@ -36,6 +36,9 @@ class Parser {
   }
 
   parse(): JsonValue {
+    if (this.text.charCodeAt(0) === 0xfeff) {
+      this.advance();
+    }
     this.skipWhitespace();
     if (this.index >= this.text.length) {
       throw this.fail("unexpected end of input");
@@ -62,10 +65,6 @@ class Parser {
       this.column += 1;
     }
     return ch;
-  }
-
-  private position(): Position {
-    return { line: this.line, column: this.column };
   }
 
   private skipWhitespace(): void {
@@ -148,6 +147,10 @@ class Parser {
         throw this.fail("expected ',' or '}' in object");
       }
       this.advance();
+      this.skipWhitespace();
+      if (this.index < this.text.length && this.text[this.index] === "}") {
+        throw this.fail("trailing comma in object");
+      }
     }
   }
 
@@ -175,6 +178,10 @@ class Parser {
         throw this.fail("expected ',' or ']' in array");
       }
       this.advance();
+      this.skipWhitespace();
+      if (this.index < this.text.length && this.text[this.index] === "]") {
+        throw this.fail("trailing comma in array");
+      }
     }
   }
 
@@ -210,13 +217,13 @@ class Parser {
         case "n": out += "\n"; break;
         case "r": out += "\r"; break;
         case "t": out += "\t"; break;
-        case "u": out += this.parseHex4(); break;
+        case "u": out += this.parseUnicodeEscape(); break;
         default: throw this.fail(`invalid escape sequence '\\${esc}'`);
       }
     }
   }
 
-  private parseHex4(): string {
+  private parseHex4(): number {
     let hex = "";
     for (let i = 0; i < 4; i += 1) {
       if (this.index >= this.text.length) {
@@ -228,7 +235,27 @@ class Parser {
       }
       hex += ch;
     }
-    return String.fromCharCode(parseInt(hex, 16));
+    return parseInt(hex, 16);
+  }
+
+  private parseUnicodeEscape(): string {
+    const first = this.parseHex4();
+    if (first >= 0xd800 && first <= 0xdbff) {
+      if (this.text[this.index] !== "\\" || this.text[this.index + 1] !== "u") {
+        throw this.fail("unpaired high surrogate in unicode escape");
+      }
+      this.advance();
+      this.advance();
+      const second = this.parseHex4();
+      if (second < 0xdc00 || second > 0xdfff) {
+        throw this.fail("invalid low surrogate in unicode escape");
+      }
+      return String.fromCharCode(first, second);
+    }
+    if (first >= 0xdc00 && first <= 0xdfff) {
+      throw this.fail("unpaired low surrogate in unicode escape");
+    }
+    return String.fromCharCode(first);
   }
 
   private parseNumber(): number {
@@ -290,21 +317,21 @@ export interface FormatOptions {
 
 function escapeString(value: string): string {
   let out = '"';
-  for (const ch of value) {
-    const code = ch.charCodeAt(0);
-    switch (ch) {
-      case '"': out += '\\"'; break;
-      case "\\": out += "\\\\"; break;
-      case "\b": out += "\\b"; break;
-      case "\f": out += "\\f"; break;
-      case "\n": out += "\\n"; break;
-      case "\r": out += "\\r"; break;
-      case "\t": out += "\\t"; break;
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    switch (code) {
+      case 0x22: out += '\\"'; break;
+      case 0x5c: out += "\\\\"; break;
+      case 0x08: out += "\\b"; break;
+      case 0x0c: out += "\\f"; break;
+      case 0x0a: out += "\\n"; break;
+      case 0x0d: out += "\\r"; break;
+      case 0x09: out += "\\t"; break;
       default:
-        if (code < 0x20) {
+        if (code < 0x20 || (code >= 0xd800 && code <= 0xdfff)) {
           out += "\\u" + code.toString(16).padStart(4, "0");
         } else {
-          out += ch;
+          out += value[i];
         }
     }
   }
