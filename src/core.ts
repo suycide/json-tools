@@ -14,6 +14,7 @@ export interface Position {
 const MIN_INDENT = 0;
 const MAX_INDENT = 8;
 const DEFAULT_INDENT = 2;
+const MAX_DEPTH = 512;
 
 export class JsonSyntaxError extends Error {
   readonly line: number;
@@ -34,6 +35,7 @@ class Parser {
   private index = 0;
   private line = 1;
   private column = 1;
+  private depth = 0;
 
   constructor(text: string) {
     this.text = text;
@@ -42,6 +44,7 @@ class Parser {
   parse(): JsonValue {
     if (this.text.charCodeAt(0) === 0xfeff) {
       this.advance();
+      this.column = 1;
     }
     this.skipWhitespace();
     if (this.index >= this.text.length) {
@@ -70,7 +73,7 @@ class Parser {
   private advance(): string {
     const ch = this.text[this.index];
     this.index += 1;
-    if (ch === "\n") {
+    if (ch === "\n" || (ch === "\r" && this.peek() !== "\n")) {
       this.line += 1;
       this.column = 1;
     } else {
@@ -111,8 +114,17 @@ class Parser {
       throw this.fail("unexpected end of input");
     }
     const ch = this.text[this.index];
-    if (ch === "{") return this.parseObject();
-    if (ch === "[") return this.parseArray();
+    if (ch === "{" || ch === "[") {
+      if (this.depth >= MAX_DEPTH) {
+        throw this.fail(`maximum nesting depth of ${MAX_DEPTH} exceeded`);
+      }
+      this.depth += 1;
+      try {
+        return ch === "{" ? this.parseObject() : this.parseArray();
+      } finally {
+        this.depth -= 1;
+      }
+    }
     if (ch === '"') return this.parseString();
     if (ch === "-") return this.parseNumber();
     if (ch >= "0" && ch <= "9") return this.parseNumber();
@@ -224,13 +236,14 @@ class Parser {
       if (this.index >= this.text.length) {
         throw this.fail("unterminated string");
       }
+      const pos = this.position();
       const ch = this.advance();
       const code = ch.charCodeAt(0);
       if (ch === '"') {
         return out;
       }
       if (code < 0x20) {
-        throw this.fail("unescaped control character in string");
+        throw this.failAt("unescaped control character in string", pos);
       }
       if (ch !== "\\") {
         out += ch;
@@ -391,6 +404,9 @@ function serialize(value: JsonValue, level: number, opts: SerializeOptions): str
   if (value === null) return "null";
   if (typeof value === "boolean" || typeof value === "number") return String(value);
   if (typeof value === "string") return escapeString(value);
+  if (level >= MAX_DEPTH) {
+    throw new RangeError(`maximum nesting depth of ${MAX_DEPTH} exceeded`);
+  }
   if (Array.isArray(value)) {
     return serializeCollection(
       value.map((item) => serialize(item, level + 1, opts)),
@@ -432,14 +448,14 @@ export function minifyJson(text: string, options: FormatOptions = {}): string {
 }
 
 export function formatSyntaxError(text: string, error: JsonSyntaxError): string {
-  const lines = text.split("\n");
+  const cleanText = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  const lines = cleanText.split(/\r\n|\n|\r/);
   const sourceLine = lines[error.line - 1];
   if (sourceLine === undefined) {
     return error.message;
   }
-  const clean = sourceLine.replace(/\r$/, "");
-  const caret = " ".repeat(Math.max(0, error.column - 1)) + "^";
-  return `${error.message}\n  ${error.line} | ${clean}\n    | ${caret}`;
+  const caret = " ".repeat(Math.min(sourceLine.length, Math.max(0, error.column - 1))) + "^";
+  return `${error.message}\n  ${error.line} | ${sourceLine}\n    | ${caret}`;
 }
 
 export function validateJson(text: string): { valid: true } | { valid: false; error: JsonSyntaxError } {

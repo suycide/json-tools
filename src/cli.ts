@@ -25,7 +25,7 @@ Commands (default: validate):
 
 Options:
   -i, --indent <n>    Indentation width for format, 0-8 (default: 2)
-  -o, --output <file> Write result to a file instead of stdout (format and minify only)
+  -o, --output <file> Write result to a file, or '-' for stdout (format and minify only)
   -s, --sort-keys     Sort object keys alphabetically (format and minify only)
   -q, --quiet         Suppress the success message of validate
       --stdin         Read JSON from standard input
@@ -263,7 +263,7 @@ async function main(): Promise<void> {
     throw err;
   }
 
-  if (settings.output !== undefined) {
+  if (settings.output !== undefined && settings.output !== "-") {
     try {
       writeFileSync(settings.output, output, "utf8");
     } catch (err) {

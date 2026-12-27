@@ -12,8 +12,9 @@ A small, offline, zero-dependency TypeScript (Node.js) command-line utility to v
 - Sort object keys deterministically with `-s`/`--sort-keys` when formatting or minifying.
 - Quiet validation with `-q`/`--quiet` for scripts and CI (no output on success; errors still reported).
 - Short option aliases (`-i`, `-o`, `-s`, `-q`, `-h`, `-V`) and `--` to pass file paths starting with `-`.
-- Syntax error messages include the offending source line and a caret pointing to the exact column.
+- Syntax error messages include the offending source line and a caret pointing to the exact column (consistent for LF, CRLF, and CR line endings, and with a leading UTF-8 BOM).
 - Strict JSON parsing: rejects trailing commas, comments, unescaped control characters, invalid numbers, unpaired UTF-16 surrogate escapes, and trailing content; accepts an optional leading UTF-8 BOM.
+- Nesting depth is capped at 512 with a clear error instead of an uncaught JavaScript stack overflow.
 - Clear usage errors for conflicting options, such as `--output` with `validate`, plus suggestions for mistyped command names.
 - Uses only Node.js built-in modules; no installation or network access required.
 
@@ -71,7 +72,7 @@ Commands (default: `validate`):
 Options:
 
 - `-i`, `--indent <n>` - indentation width for `format`, integer `0`-`8` (default `2`). Ignored by `validate` and `minify`, but still validated when provided.
-- `-o`, `--output <file>` - write the result to a file instead of stdout; allowed only with `format` and `minify`, and requires a non-empty path.
+- `-o`, `--output <file>` - write the result to a file instead of stdout, or `-` to write to stdout; allowed only with `format` and `minify`, and requires a non-empty path.
 - `-s`, `--sort-keys` - sort object keys alphabetically; allowed only with `format` and `minify`.
 - `-q`, `--quiet` - suppress the `<source>: valid JSON` success message of `validate`; syntax errors are still printed. Allowed only with `validate`.
 - `--stdin` or `-` - read JSON from standard input. Cannot be combined with a file path.
@@ -101,7 +102,7 @@ No configuration files are required. Command-line options (`--indent`, `--output
 
 ## How it works
 
-`src/core.ts` contains a recursive-descent JSON parser that tracks line and column as it consumes characters. `parseJson` returns a typed `JsonValue`; `validateJson` wraps it to return a structured result, `formatSyntaxError` renders the offending line with a column caret, and `formatJson`/`minifyJson` serialize the parsed value using a single recursive serializer with configurable whitespace and optional key sorting. `src/cli.ts` parses arguments with `node:util` `parseArgs` (including short aliases and `--`), reads the input, dispatches to the core function, and maps errors to friendly messages and exit codes.
+`src/core.ts` contains a recursive-descent JSON parser that tracks line and column as it consumes characters (LF, CRLF, and CR each advance the line) and enforces a maximum nesting depth of 512 in both parsing and serialization. `parseJson` returns a typed `JsonValue`; `validateJson` wraps it to return a structured result, `formatSyntaxError` renders the offending line with a column caret (ignoring a leading BOM), and `formatJson`/`minifyJson` serialize the parsed value using a single recursive serializer with configurable whitespace and optional key sorting. `src/cli.ts` parses arguments with `node:util` `parseArgs` (including short aliases and `--`), reads the input, dispatches to the core function, and maps errors to friendly messages and exit codes.
 
 ## Examples
 
@@ -213,7 +214,7 @@ These print, respectively, `--indent must be an integer between 0 and 8`, `--out
 
 ## Programmatic use
 
-`src/core.ts` exports `parseJson(text): JsonValue`, `validateJson(text)`, `formatJson(text, options?)`, `minifyJson(text, options?)`, and `formatSyntaxError(text, error)`, plus the `JsonValue`, `Position`, and `FormatOptions` types and the `JsonSyntaxError` class (with `line`, `column`, and `detail`). `FormatOptions` accepts `indent` (integer `0`-`8`) and `sortKeys` (boolean, default `false`). Syntax errors throw `JsonSyntaxError`, while `validateJson` returns `{ valid: true }` or `{ valid: false, error }`. `formatJson` throws `RangeError` if `indent` is not an integer between `0` and `8`.
+`src/core.ts` exports `parseJson(text): JsonValue`, `validateJson(text)`, `formatJson(text, options?)`, `minifyJson(text, options?)`, and `formatSyntaxError(text, error)`, plus the `JsonValue`, `Position`, and `FormatOptions` types and the `JsonSyntaxError` class (with `line`, `column`, and `detail`). `FormatOptions` accepts `indent` (integer `0`-`8`) and `sortKeys` (boolean, default `false`). Syntax errors throw `JsonSyntaxError`, while `validateJson` returns `{ valid: true }` or `{ valid: false, error }`. `formatJson` throws `RangeError` if `indent` is not an integer between `0` and `8`, or if the value exceeds the nesting depth limit of 512.
 
 ```ts
 import { formatJson, minifyJson, validateJson } from "./src/core.ts";
@@ -228,7 +229,7 @@ if (result.valid) {
 ## Limitations
 
 - Parses RFC 8259 JSON only; comments, trailing commas, and single-quoted strings are rejected.
-- Very deeply nested input can hit the JavaScript call stack limit of the recursive parser.
+- Nesting deeper than 512 levels is rejected with a clear error rather than overflowing the call stack.
 - Numbers are parsed into IEEE 754 doubles, so integers beyond `Number.MAX_SAFE_INTEGER` lose precision; out-of-range values such as `1e400` are rejected.
 
 ## License
