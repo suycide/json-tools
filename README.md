@@ -97,9 +97,22 @@ Exit codes:
 
 Usage errors print a `json-tools: <message>` line followed by `Try 'node src/cli.ts --help' for usage.` on stderr. Processing errors print `json-tools: <source>: <message>`; for syntax errors, the offending source line and a caret (`^`) under the exact column follow on stderr. Reading a directory as input reports `cannot read '<path>': is a directory`. Writing to a closed stdout or stderr pipe (for example `| head`) exits with `0`.
 
+## Getting help
+
+The built-in help text (`node src/cli.ts --help`, or `npm start -- --help`) is a compact reference of the same commands, options, input rules, strictness guarantees, exit codes and examples documented in this README. Use `-V`/`--version` to print the version alone; it is also available through `npm start -- --version`.
+
 ## Configuration
 
 No configuration files are required. Command-line options (`--indent`, `--output`, `--sort-keys`, `--quiet`, `--stdin`) control behavior.
+
+## Troubleshooting
+
+- **Exit code `2` (usage error):** the message names the problem (for example `--indent must be an integer between 0 and 8`, `--output is only valid with 'format' or 'minify'`, `cannot combine --stdin with a file path`, or `unknown command 'formt'. Did you mean 'format'?`). Fix the arguments; `--` lets you pass a file path that begins with `-`.
+- **Exit code `1` with a line/column and caret:** the JSON is invalid at the indicated position. Common causes are trailing commas, comments, single-quoted strings, unescaped control characters, unpaired surrogate escapes, or extra content after the root value.
+- **Exit code `1` with `cannot read '<path>': is a directory`:** the path points to a directory rather than a file; pass a JSON file instead.
+- **No input in an interactive terminal:** `no input provided; pass a file path, '-', or --stdin`. Pipe data or provide a file path.
+- **Deeply nested or very large numbers:** nesting past 512 levels (`maximum nesting depth of 512 exceeded`) and non-finite numbers (`number out of range`) are rejected with a clear error instead of crashing.
+- **Use in CI/scripts:** add `-q`/`--quiet` to `validate` so valid input produces no stdout; rely on the exit code (`0` valid, `1` invalid).
 
 ## How it works
 

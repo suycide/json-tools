@@ -19,37 +19,60 @@ Usage:
   node src/cli.ts [options] -
 
 Commands (default: validate):
-  validate            Check JSON syntax and report the exact line and column of errors
-  format              Pretty-print JSON (default indent: 2 spaces)
-  minify              Remove unnecessary whitespace
+  validate            Check syntax and report line/column of errors; prints
+                      '<source>: valid JSON' on success
+  format              Pretty-print JSON (prints a trailing newline)
+  minify              Compact JSON onto one line (no trailing newline)
 
 Options:
-  -i, --indent <n>    Indentation width for format, 0-8 (default: 2)
-  -o, --output <file> Write result to a file, or '-' for stdout (format and minify only)
-  -s, --sort-keys     Sort object keys alphabetically (format and minify only)
-  -q, --quiet         Suppress the success message of validate
-      --stdin         Read JSON from standard input
+  -i, --indent <n>    Indentation width for format, 0-8 (default: 2); validated
+                      whenever given, even for validate and minify
+  -o, --output <file> Write result to a file, or '-' for stdout; format and
+                      minify only, requires a non-empty path
+  -s, --sort-keys     Sort object keys alphabetically; format and minify only
+  -q, --quiet         Suppress the validate success message; errors still print;
+                      validate only
+      --stdin         Read JSON from standard input; cannot combine with a file
   -                   Shorthand for --stdin
   -h, --help          Show this help message
   -V, --version       Show the version number
-  --                  Stop parsing options; treat remaining arguments as positional
+  --                  Stop parsing options; treat remaining arguments as
+                      positional, including file paths starting with '-'
 
 Input:
-  If no command is given, 'validate' is assumed.
-  If no file or --stdin is given, standard input is read when piped;
-  otherwise an error is reported. Cannot combine --stdin with a file path.
+  A file path is read as UTF-8. '-' or --stdin reads standard input.
+  If neither is given, standard input is read when piped/redirected;
+  in an interactive terminal an error and usage hint are reported.
+  '<source>' in messages is the file path, or '<stdin>' for standard input.
+
+Behavior:
+  Strict RFC 8259 JSON: rejects trailing commas, comments, unescaped control
+  characters, invalid numbers, unpaired surrogate escapes and trailing content.
+  An optional leading UTF-8 BOM is accepted. Nesting depth is capped at 512.
+  Syntax errors print the offending line with a caret under the exact column.
 
 Exit codes:
-  0   Success (or valid JSON with validate)
-  1   Invalid JSON or processing error
-  2   Invalid command-line usage
+  0   Success (including validate on valid JSON; EPIPE on stdout/stderr)
+  1   Invalid JSON, unreadable input, or unwritable output
+  2   Invalid command-line usage (bad or conflicting options, extra arguments)
+
+Diagnostics:
+  Usage errors print json-tools: <message> and a hint to run --help on stderr.
+  Processing errors print 'json-tools: <source>: <message>' on stderr.
 
 Examples:
   node src/cli.ts validate examples/sample.json
+  node src/cli.ts examples/sample.json
+  node src/cli.ts validate -q examples/sample.json
   node src/cli.ts validate -q examples/invalid.json
   node src/cli.ts format --indent 4 examples/sample.json
+  node src/cli.ts format --indent 0 -s examples/sample.json
   node src/cli.ts minify --sort-keys --output compact.json examples/sample.json
+  node src/cli.ts validate -- -weird.json
   echo '{"a":1,"b":[true,null]}' | node src/cli.ts format -
+  echo '{"a":1}' | node src/cli.ts format --stdin
+  echo '{"a":1}' | node src/cli.ts
+  npm start -- --help
   npm start -- --version
 `;
 
