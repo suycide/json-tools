@@ -11,6 +11,10 @@ export interface Position {
   column: number;
 }
 
+const MIN_INDENT = 0;
+const MAX_INDENT = 8;
+const DEFAULT_INDENT = 2;
+
 export class JsonSyntaxError extends Error {
   readonly line: number;
   readonly column: number;
@@ -55,6 +59,14 @@ class Parser {
     return new JsonSyntaxError(detail, this.line, this.column);
   }
 
+  private failAt(detail: string, pos: Position): JsonSyntaxError {
+    return new JsonSyntaxError(detail, pos.line, pos.column);
+  }
+
+  private peek(offset = 0): string | undefined {
+    return this.text[this.index + offset];
+  }
+
   private advance(): string {
     const ch = this.text[this.index];
     this.index += 1;
@@ -67,6 +79,10 @@ class Parser {
     return ch;
   }
 
+  private position(): Position {
+    return { line: this.line, column: this.column };
+  }
+
   private skipWhitespace(): void {
     while (this.index < this.text.length) {
       const ch = this.text[this.index];
@@ -76,6 +92,18 @@ class Parser {
         break;
       }
     }
+  }
+
+  private isDigit(ch: string | undefined): boolean {
+    return ch !== undefined && ch >= "0" && ch <= "9";
+  }
+
+  private consumeDigits(): string {
+    let digits = "";
+    while (this.isDigit(this.peek())) {
+      digits += this.advance();
+    }
+    return digits;
   }
 
   private parseValue(): JsonValue {
@@ -107,11 +135,18 @@ class Parser {
     return value;
   }
 
+  private expect(ch: string, detail: string): void {
+    if (this.peek() !== ch) {
+      throw this.fail(detail);
+    }
+    this.advance();
+  }
+
   private parseObject(): { [key: string]: JsonValue } {
     this.advance();
     const result: { [key: string]: JsonValue } = Object.create(null);
     this.skipWhitespace();
-    if (this.index < this.text.length && this.text[this.index] === "}") {
+    if (this.peek() === "}") {
       this.advance();
       return result;
     }
@@ -120,7 +155,7 @@ class Parser {
       if (this.index >= this.text.length) {
         throw this.fail("unexpected end of input in object");
       }
-      if (this.text[this.index] !== '"') {
+      if (this.peek() !== '"') {
         throw this.fail("expected a quoted object key");
       }
       const key = this.parseString();
@@ -128,17 +163,14 @@ class Parser {
       if (this.index >= this.text.length) {
         throw this.fail("unexpected end of input in object");
       }
-      if (this.text[this.index] !== ":") {
-        throw this.fail("expected ':' after object key");
-      }
-      this.advance();
+      this.expect(":", "expected ':' after object key");
       this.skipWhitespace();
       result[key] = this.parseValue();
       this.skipWhitespace();
       if (this.index >= this.text.length) {
         throw this.fail("unclosed object, expected '}'");
       }
-      const ch = this.text[this.index];
+      const ch = this.peek();
       if (ch === "}") {
         this.advance();
         return result;
@@ -148,7 +180,7 @@ class Parser {
       }
       this.advance();
       this.skipWhitespace();
-      if (this.index < this.text.length && this.text[this.index] === "}") {
+      if (this.peek() === "}") {
         throw this.fail("trailing comma in object");
       }
     }
@@ -158,7 +190,7 @@ class Parser {
     this.advance();
     const result: JsonValue[] = [];
     this.skipWhitespace();
-    if (this.index < this.text.length && this.text[this.index] === "]") {
+    if (this.peek() === "]") {
       this.advance();
       return result;
     }
@@ -169,7 +201,7 @@ class Parser {
       if (this.index >= this.text.length) {
         throw this.fail("unclosed array, expected ']'");
       }
-      const ch = this.text[this.index];
+      const ch = this.peek();
       if (ch === "]") {
         this.advance();
         return result;
@@ -179,7 +211,7 @@ class Parser {
       }
       this.advance();
       this.skipWhitespace();
-      if (this.index < this.text.length && this.text[this.index] === "]") {
+      if (this.peek() === "]") {
         throw this.fail("trailing comma in array");
       }
     }
@@ -230,7 +262,7 @@ class Parser {
         throw this.fail("incomplete unicode escape");
       }
       const ch = this.advance();
-      if (!/^[0-9a-fA-F]$/.test(ch)) {
+      if (!/[0-9a-fA-F]/.test(ch)) {
         throw this.fail("invalid hexadecimal digit in unicode escape");
       }
       hex += ch;
@@ -241,7 +273,7 @@ class Parser {
   private parseUnicodeEscape(): string {
     const first = this.parseHex4();
     if (first >= 0xd800 && first <= 0xdbff) {
-      if (this.text[this.index] !== "\\" || this.text[this.index + 1] !== "u") {
+      if (this.peek() !== "\\" || this.peek(1) !== "u") {
         throw this.fail("unpaired high surrogate in unicode escape");
       }
       this.advance();
@@ -261,47 +293,42 @@ class Parser {
   private parseNumber(): number {
     const start = this.position();
     let raw = "";
-    if (this.text[this.index] === "-") {
+    if (this.peek() === "-") {
       raw += this.advance();
     }
-    if (this.index >= this.text.length) {
-      throw new JsonSyntaxError("unexpected end of input in number", start.line, start.column);
+    const first = this.peek();
+    if (first === undefined) {
+      throw this.failAt("unexpected end of input in number", start);
     }
-    const first = this.text[this.index];
     if (first === "0") {
       raw += this.advance();
     } else if (first >= "1" && first <= "9") {
-      raw += this.advance();
-      while (this.index < this.text.length && /^[0-9]$/.test(this.text[this.index])) {
-        raw += this.advance();
-      }
+      raw += this.advance() + this.consumeDigits();
     } else {
-      throw new JsonSyntaxError("invalid number", start.line, start.column);
+      throw this.failAt("invalid number", start);
     }
-    if (this.index < this.text.length && this.text[this.index] === ".") {
+    if (this.peek() === ".") {
       raw += this.advance();
-      if (this.index >= this.text.length || !/^[0-9]$/.test(this.text[this.index])) {
-        throw new JsonSyntaxError("expected digit after decimal point", start.line, start.column);
+      if (!this.isDigit(this.peek())) {
+        throw this.failAt("expected digit after decimal point", start);
       }
-      while (this.index < this.text.length && /^[0-9]$/.test(this.text[this.index])) {
-        raw += this.advance();
-      }
+      raw += this.consumeDigits();
     }
-    if (this.index < this.text.length && (this.text[this.index] === "e" || this.text[this.index] === "E")) {
+    const exp = this.peek();
+    if (exp === "e" || exp === "E") {
       raw += this.advance();
-      if (this.index < this.text.length && (this.text[this.index] === "+" || this.text[this.index] === "-")) {
+      const sign = this.peek();
+      if (sign === "+" || sign === "-") {
         raw += this.advance();
       }
-      if (this.index >= this.text.length || !/^[0-9]$/.test(this.text[this.index])) {
-        throw new JsonSyntaxError("expected digit in exponent", start.line, start.column);
+      if (!this.isDigit(this.peek())) {
+        throw this.failAt("expected digit in exponent", start);
       }
-      while (this.index < this.text.length && /^[0-9]$/.test(this.text[this.index])) {
-        raw += this.advance();
-      }
+      raw += this.consumeDigits();
     }
     const value = Number(raw);
     if (!Number.isFinite(value)) {
-      throw new JsonSyntaxError("number out of range", start.line, start.column);
+      throw this.failAt("number out of range", start);
     }
     return value;
   }
@@ -341,8 +368,23 @@ function escapeString(value: string): string {
 
 interface SerializeOptions {
   indent: string;
-  minified: boolean;
   sortKeys: boolean;
+}
+
+function serializeCollection(
+  entries: string[],
+  open: string,
+  close: string,
+  level: number,
+  opts: SerializeOptions,
+): string {
+  if (entries.length === 0) return open + close;
+  if (opts.indent === "") {
+    return open + entries.join(",") + close;
+  }
+  const pad = opts.indent.repeat(level + 1);
+  const closePad = opts.indent.repeat(level);
+  return open + "\n" + entries.map((entry) => pad + entry).join(",\n") + "\n" + closePad + close;
 }
 
 function serialize(value: JsonValue, level: number, opts: SerializeOptions): string {
@@ -350,41 +392,43 @@ function serialize(value: JsonValue, level: number, opts: SerializeOptions): str
   if (typeof value === "boolean" || typeof value === "number") return String(value);
   if (typeof value === "string") return escapeString(value);
   if (Array.isArray(value)) {
-    if (value.length === 0) return "[]";
-    if (opts.minified) {
-      return "[" + value.map((item) => serialize(item, 0, opts)).join(",") + "]";
-    }
-    const pad = opts.indent.repeat(level + 1);
-    const closePad = opts.indent.repeat(level);
-    const items = value.map((item) => pad + serialize(item, level + 1, opts));
-    return "[\n" + items.join(",\n") + "\n" + closePad + "]";
+    return serializeCollection(
+      value.map((item) => serialize(item, level + 1, opts)),
+      "[",
+      "]",
+      level,
+      opts,
+    );
   }
   let keys = Object.keys(value);
   if (opts.sortKeys) {
     keys = keys.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   }
-  if (keys.length === 0) return "{}";
-  if (opts.minified) {
-    return "{" + keys.map((k) => escapeString(k) + ":" + serialize(value[k], 0, opts)).join(",") + "}";
+  const separator = opts.indent === "" ? ":" : ": ";
+  return serializeCollection(
+    keys.map((k) => escapeString(k) + separator + serialize(value[k], level + 1, opts)),
+    "{",
+    "}",
+    level,
+    opts,
+  );
+}
+
+function resolveIndent(indent: number | undefined): string {
+  const size = indent ?? DEFAULT_INDENT;
+  if (!Number.isInteger(size) || size < MIN_INDENT || size > MAX_INDENT) {
+    throw new RangeError(`indent must be an integer between ${MIN_INDENT} and ${MAX_INDENT}`);
   }
-  const pad = opts.indent.repeat(level + 1);
-  const closePad = opts.indent.repeat(level);
-  const items = keys.map((k) => pad + escapeString(k) + ": " + serialize(value[k], level + 1, opts));
-  return "{\n" + items.join(",\n") + "\n" + closePad + "}";
+  return " ".repeat(size);
 }
 
 export function formatJson(text: string, options: FormatOptions = {}): string {
-  const indentSize = options.indent ?? 2;
-  if (!Number.isInteger(indentSize) || indentSize < 0 || indentSize > 8) {
-    throw new RangeError("indent must be an integer between 0 and 8");
-  }
-  const value = parseJson(text);
-  return serialize(value, 0, { indent: " ".repeat(indentSize), minified: false, sortKeys: options.sortKeys === true }) + "\n";
+  const indent = resolveIndent(options.indent);
+  return serialize(parseJson(text), 0, { indent, sortKeys: options.sortKeys === true }) + "\n";
 }
 
 export function minifyJson(text: string, options: FormatOptions = {}): string {
-  const value = parseJson(text);
-  return serialize(value, 0, { indent: "", minified: true, sortKeys: options.sortKeys === true });
+  return serialize(parseJson(text), 0, { indent: "", sortKeys: options.sortKeys === true });
 }
 
 export function formatSyntaxError(text: string, error: JsonSyntaxError): string {

@@ -3,7 +3,14 @@ import { parseArgs } from "node:util";
 import { readFileSync, writeFileSync } from "node:fs";
 import { formatJson, formatSyntaxError, minifyJson, validateJson, type JsonSyntaxError } from "./core.ts";
 
+type Command = "validate" | "format" | "minify";
+
 const VERSION = "1.0.0";
+const COMMANDS: readonly Command[] = ["validate", "format", "minify"];
+const DEFAULT_INDENT = 2;
+const MIN_INDENT = 0;
+const MAX_INDENT = 8;
+const USAGE_HINT = "Try 'node src/cli.ts --help' for usage.";
 
 const HELP = `json-tools - validate, format and minify JSON with line/column error reporting
 
@@ -46,8 +53,6 @@ Examples:
   npm start -- --version
 `;
 
-type Command = "validate" | "format" | "minify";
-
 interface ParsedArgs {
   values: {
     indent?: string;
@@ -72,15 +77,23 @@ interface Settings {
 }
 
 function usageError(message: string): never {
-  process.stderr.write(`json-tools: ${message}\nTry 'node src/cli.ts --help' for usage.\n`);
+  process.stderr.write(`json-tools: ${message}\n${USAGE_HINT}\n`);
   process.exit(2);
 }
 
+function fail(message: string): never {
+  process.stderr.write(`json-tools: ${message}\n`);
+  process.exit(1);
+}
+
+function isCommand(value: string): value is Command {
+  return (COMMANDS as readonly string[]).includes(value);
+}
+
 function suggestCommand(name: string): string {
-  const commands: Command[] = ["validate", "format", "minify"];
   let best: Command | undefined;
   let bestDistance = 3;
-  for (const candidate of commands) {
+  for (const candidate of COMMANDS) {
     let distance = Math.abs(candidate.length - name.length);
     const max = Math.min(candidate.length, name.length);
     for (let i = 0; i < max; i += 1) {
@@ -131,11 +144,16 @@ function finalizeCli(raw: ParsedArgs, hasSeparator: boolean): Settings {
     process.exit(0);
   }
 
-  let indent = 2;
+  let indent = DEFAULT_INDENT;
   if (raw.values.indent !== undefined) {
     const parsed = Number(raw.values.indent);
-    if (!/^[0-9]+$/.test(raw.values.indent) || !Number.isInteger(parsed) || parsed < 0 || parsed > 8) {
-      usageError("--indent must be an integer between 0 and 8");
+    if (
+      !/^[0-9]+$/.test(raw.values.indent) ||
+      !Number.isInteger(parsed) ||
+      parsed < MIN_INDENT ||
+      parsed > MAX_INDENT
+    ) {
+      usageError(`--indent must be an integer between ${MIN_INDENT} and ${MAX_INDENT}`);
     }
     indent = parsed;
   }
@@ -145,7 +163,7 @@ function finalizeCli(raw: ParsedArgs, hasSeparator: boolean): Settings {
   let file: string | undefined;
 
   const first = positionals[0];
-  if (!hasSeparator && (first === "validate" || first === "format" || first === "minify")) {
+  if (!hasSeparator && first !== undefined && isCommand(first)) {
     command = first;
     file = positionals[1];
     if (positionals.length > 2) {
@@ -197,11 +215,6 @@ function readStdin(): Promise<string> {
     process.stdin.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     process.stdin.on("error", reject);
   });
-}
-
-function fail(message: string): never {
-  process.stderr.write(`json-tools: ${message}\n`);
-  process.exit(1);
 }
 
 async function main(): Promise<void> {
